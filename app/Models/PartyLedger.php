@@ -1,0 +1,29 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+class PartyLedger extends Model
+{
+    protected $table = 'party_ledger';
+
+    protected $fillable = [
+        'party_id', 'type', 'reference_type', 'reference_id',
+        'transaction_date', 'debit', 'credit', 'balance',
+        'description', 'payment_method', 'recorded_by',
+    ];
+
+    protected $casts = [
+        'transaction_date' => 'date',
+        'debit'            => 'decimal:2',
+        'credit'           => 'decimal:2',
+        'balance'          => 'decimal:2',
+    ];
+
+    public function party(): BelongsTo
+    {
+        return $this->belongsTo(Party::class);
+    }
+}

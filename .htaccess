@@ -1,0 +1,17 @@
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Serve existing files
+    RewriteCond %{REQUEST_FILENAME} -f
+    RewriteRule ^ - [L]
+
+    RewriteCond %{REQUEST_FILENAME} -d
+    RewriteRule ^ - [L]
+
+    # Forward everything to Laravel public
+    RewriteRule ^(.*)$ public/$1 [L]
+
+</IfModule>
+<FilesMatch "(composer\.lock|composer\.json|\.env|artisan)">
+    Require all denied
+</FilesMatch>

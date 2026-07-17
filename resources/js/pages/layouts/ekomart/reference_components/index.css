@@ -1,0 +1,73 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Manrope:wght@400;500;600;700;800&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --primary: 145 47% 20%;
+  --primary-light: 145 30% 37%;
+  --primary-dark: 145 47% 15%;
+  --primary-foreground: 0 0% 100%;
+  
+  --secondary: 43 100% 61%;
+  --secondary-light: 43 100% 72%;
+  --secondary-dark: 43 85% 54%;
+  --secondary-foreground: 145 47% 20%;
+  
+  --accent: 71 81% 52%;
+  --accent-foreground: 145 47% 20%;
+  
+  --background: 0 0% 98%;
+  --background-paper: 0 0% 100%;
+  --background-subtle: 150 7% 95%;
+  
+  --foreground: 145 47% 20%;
+  --text-primary: 145 47% 20%;
+  --text-secondary: 220 9% 46%;
+  --text-muted: 220 9% 64%;
+  
+  --border: 220 13% 91%;
+  --border-subtle: 220 13% 96%;
+  
+  --radius: 1rem;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  background-color: hsl(var(--background));
+  color: hsl(var(--text-secondary));
+}
+
+h1, h2, h3, h4, h5, h6 {
+  font-family: 'Manrope', sans-serif;
+  color: hsl(var(--text-primary));
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+}
+
+@layer utilities {
+  .text-balance {
+    text-wrap: balance;
+  }
+  
+  .scrollbar-hide {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+  
+  .scrollbar-hide::-webkit-scrollbar {
+    display: none;
+  }
+}
