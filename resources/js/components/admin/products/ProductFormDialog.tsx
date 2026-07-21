@@ -51,6 +51,8 @@ interface Product {
     sprice: string;
     status: number;
     stock: string;
+    min_order_qty?: number | string | null;
+    max_order_qty?: number | string | null;
     pimg: string;
     discount: number;
     tax_percentage?: number;
@@ -162,6 +164,8 @@ export default function ProductFormDialog({
         pprice: product?.pprice || '',
         sprice: product?.sprice || '',
         stock: product?.stock || '',
+        min_order_qty: product?.min_order_qty?.toString() || '',
+        max_order_qty: product?.max_order_qty?.toString() || '',
         discount: product?.discount?.toString() || '0',
         tax_percentage: String(parseInt(String(product?.tax_percentage ?? 0), 10)),
         hsn_code: product?.hsn_code || '',
@@ -214,6 +218,8 @@ export default function ProductFormDialog({
                 pprice: product.pprice,
                 sprice: product.sprice,
                 stock: product.stock,
+                min_order_qty: product.min_order_qty?.toString() || '',
+                max_order_qty: product.max_order_qty?.toString() || '',
                 discount: product.discount.toString(),
                 tax_percentage: String(parseInt(String(product.tax_percentage ?? 0), 10)),
                 hsn_code: product.hsn_code || '',
@@ -221,6 +227,7 @@ export default function ProductFormDialog({
                 status: product.status.toString(),
                 Barcode: product.Barcode,
                 prel: product.prel || '',
+                ai_generated_image: '',
                 brand_id: product.brand_id?.toString() || 'none',
                 is_weight_based: product.is_weight_based === 1 ? '1' : '0',
                 weight_unit: product.weight_unit || 'kg',
@@ -263,6 +270,8 @@ export default function ProductFormDialog({
                 pprice: '',
                 sprice: '',
                 stock: '',
+                min_order_qty: '',
+                max_order_qty: '',
                 discount: '0',
                 tax_percentage: '0',
                 hsn_code: '',
@@ -270,6 +279,7 @@ export default function ProductFormDialog({
                 status: '1',
                 Barcode: '',
                 prel: '',
+                ai_generated_image: '',
                 brand_id: 'none',
                 is_weight_based: '0',
                 weight_unit: 'kg',
@@ -545,6 +555,8 @@ export default function ProductFormDialog({
             data.append('pprice', formData.pprice);
             data.append('sprice', formData.sprice);
             data.append('stock', formData.stock);
+            data.append('min_order_qty', formData.min_order_qty);
+            data.append('max_order_qty', formData.max_order_qty);
             data.append('discount', formData.discount);
             data.append('tax_percentage', formData.tax_percentage);
             if (formData.hsn_code) data.append('hsn_code', formData.hsn_code);
@@ -1034,68 +1046,106 @@ export default function ProductFormDialog({
 
                         {/* ── Standard pack descriptor (shown only when toggle is OFF) ── */}
                         {formData.is_weight_based !== '1' && (
-                            <div className="grid grid-cols-3 gap-4 items-start">
-                                <div className="grid gap-2">
-                                    <Label htmlFor="pgms">
-                                        Quantity <span className="text-red-500">*</span>
-                                    </Label>
-                                    <Input
-                                        id="pgms"
-                                        type="number"
-                                        min="0"
-                                        step="1"
-                                        value={formData.pgms}
-                                        onChange={(e) => handleChange('pgms', e.target.value.replace(/[^0-9]/g, ''))}
-                                        placeholder="e.g., 500"
-                                        disabled={loading}
-                                    />
-                                    <p className="text-xs text-muted-foreground">Numeric size (e.g. 500 for a 500 g pack)</p>
-                                    {errors.pgms && (
-                                        <p className="text-sm text-red-500">{errors.pgms}</p>
-                                    )}
+                            <div className="space-y-4">
+                                <div className="grid grid-cols-3 gap-4 items-start">
+                                    <div className="grid gap-2">
+                                        <Label htmlFor="pgms">
+                                            Quantity <span className="text-red-500">*</span>
+                                        </Label>
+                                        <Input
+                                            id="pgms"
+                                            type="number"
+                                            min="0"
+                                            step="1"
+                                            value={formData.pgms}
+                                            onChange={(e) => handleChange('pgms', e.target.value.replace(/[^0-9]/g, ''))}
+                                            placeholder="e.g., 500"
+                                            disabled={loading}
+                                        />
+                                        <p className="text-xs text-muted-foreground">Numeric size (e.g. 500 for a 500 g pack)</p>
+                                        {errors.pgms && (
+                                            <p className="text-sm text-red-500">{errors.pgms}</p>
+                                        )}
+                                    </div>
+                                    <div className="grid gap-2">
+                                        <Label htmlFor="unit">
+                                            Unit <span className="text-red-500">*</span>
+                                        </Label>
+                                        <Select
+                                            value={formData.unit}
+                                            onValueChange={(value) => handleChange('unit', value)}
+                                            disabled={loading}
+                                        >
+                                            <SelectTrigger id="unit" className="w-full">
+                                                <SelectValue placeholder="Unit" />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                {PRODUCT_UNITS.map((u) => (
+                                                    <SelectItem key={u.value} value={u.value}>
+                                                        {u.label}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                        {errors.unit && (
+                                            <p className="text-sm text-red-500">{errors.unit}</p>
+                                        )}
+                                    </div>
+                                    <div className="grid gap-2">
+                                        <Label htmlFor="stock">
+                                            Stock <span className="text-red-500">*</span>
+                                        </Label>
+                                        <Input
+                                            id="stock"
+                                            type="number"
+                                            min="0"
+                                            step="1"
+                                            value={formData.stock}
+                                            onChange={(e) => handleChange('stock', e.target.value.replace(/[^0-9]/g, ''))}
+                                            placeholder="e.g., 100"
+                                            disabled={loading}
+                                        />
+                                        <p className="text-xs text-muted-foreground">Units available for sale</p>
+                                        {errors.stock && (
+                                            <p className="text-sm text-red-500">{errors.stock}</p>
+                                        )}
+                                    </div>
                                 </div>
-                                <div className="grid gap-2">
-                                    <Label htmlFor="unit">
-                                        Unit <span className="text-red-500">*</span>
-                                    </Label>
-                                    <Select
-                                        value={formData.unit}
-                                        onValueChange={(value) => handleChange('unit', value)}
-                                        disabled={loading}
-                                    >
-                                        <SelectTrigger id="unit" className="w-full">
-                                            <SelectValue placeholder="Unit" />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {PRODUCT_UNITS.map((u) => (
-                                                <SelectItem key={u.value} value={u.value}>
-                                                    {u.label}
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
-                                    {errors.unit && (
-                                        <p className="text-sm text-red-500">{errors.unit}</p>
-                                    )}
-                                </div>
-                                <div className="grid gap-2">
-                                    <Label htmlFor="stock">
-                                        Stock <span className="text-red-500">*</span>
-                                    </Label>
-                                    <Input
-                                        id="stock"
-                                        type="number"
-                                        min="0"
-                                        step="1"
-                                        value={formData.stock}
-                                        onChange={(e) => handleChange('stock', e.target.value.replace(/[^0-9]/g, ''))}
-                                        placeholder="e.g., 100"
-                                        disabled={loading}
-                                    />
-                                    <p className="text-xs text-muted-foreground">Units available for sale</p>
-                                    {errors.stock && (
-                                        <p className="text-sm text-red-500">{errors.stock}</p>
-                                    )}
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    <div className="grid gap-2">
+                                        <Label htmlFor="min_order_qty">Min Qty / Order</Label>
+                                        <Input
+                                            id="min_order_qty"
+                                            type="number"
+                                            min="1"
+                                            step="1"
+                                            value={formData.min_order_qty}
+                                            onChange={(e) => handleChange('min_order_qty', e.target.value.replace(/[^0-9]/g, ''))}
+                                            placeholder="Store default"
+                                            disabled={loading}
+                                        />
+                                        <p className="text-xs text-muted-foreground">Leave blank to use Order Settings default</p>
+                                        {errors.min_order_qty && (
+                                            <p className="text-sm text-red-500">{errors.min_order_qty}</p>
+                                        )}
+                                    </div>
+                                    <div className="grid gap-2">
+                                        <Label htmlFor="max_order_qty">Max Qty / Order</Label>
+                                        <Input
+                                            id="max_order_qty"
+                                            type="number"
+                                            min="1"
+                                            step="1"
+                                            value={formData.max_order_qty}
+                                            onChange={(e) => handleChange('max_order_qty', e.target.value.replace(/[^0-9]/g, ''))}
+                                            placeholder="Store default"
+                                            disabled={loading}
+                                        />
+                                        <p className="text-xs text-muted-foreground">Leave blank to use Order Settings default</p>
+                                        {errors.max_order_qty && (
+                                            <p className="text-sm text-red-500">{errors.max_order_qty}</p>
+                                        )}
+                                    </div>
                                 </div>
                             </div>
                         )}

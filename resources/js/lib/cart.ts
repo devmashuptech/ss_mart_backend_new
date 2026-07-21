@@ -16,6 +16,8 @@ export interface CartItem {
         is_weight_based?: number | boolean;
         weight_unit?: string;
         price_per_unit?: string | number;
+        min_order_qty?: number | null;
+        max_order_qty?: number | null;
     };
     variant_id: number | null;
     variant: {
@@ -23,6 +25,7 @@ export interface CartItem {
         sku: string | null;
         price: number;
         sale_price: number | null;
+        stock?: number;
         label: string;
     } | null;
     cart_key: string;
@@ -30,6 +33,8 @@ export interface CartItem {
     free_qty: number;       // free units from Buy X Get Y deal
     total_qty: number;      // dispatch qty (paid + free)
     itemTotal: number;      // charged amount (paid qty only)
+    min_order_qty?: number | null;
+    max_order_qty?: number | null;
     deal_price: number | null;
     original_price: number;
     deal_id: number | null;
@@ -56,7 +61,7 @@ class CartService {
         return response.data;
     }
 
-    async addToCart(productId: number, quantity: number = 1, variantId: number | null = null): Promise<number> {
+    async addToCart(productId: number, quantity: number = 1, variantId: number | null = null): Promise<{ cartCount: number; quantity: number }> {
         try {
             const response = await axios.post('/cart/add', {
                 product_id: productId,
@@ -66,7 +71,10 @@ class CartService {
             
             handleApiResponse(response.data);
             
-            return response.data.cartCount;
+            return {
+                cartCount: response.data.cartCount,
+                quantity: Number(response.data.quantity ?? quantity),
+            };
         } catch (error: any) {
             handleApiError(error);
             throw error;

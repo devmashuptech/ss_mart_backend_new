@@ -108,6 +108,7 @@ interface CheckoutProps {
     enable_cod: boolean;
     enable_online_payment: boolean;
     min_order_amount: number;
+    max_order_amount?: number;
     free_delivery_above: number;
     custom_delivery_charge_mode: boolean;
 }
@@ -132,6 +133,7 @@ export default function Checkout({
     enable_cod = true,
     enable_online_payment = true,
     min_order_amount = 0,
+    max_order_amount = 0,
     free_delivery_above = 0,
     custom_delivery_charge_mode = false,
 }: CheckoutProps) {
@@ -189,6 +191,7 @@ export default function Checkout({
     const deliveryCharge = (custom_delivery_charge_mode || isFreeDelivery) ? 0 : (defaultAddress ? defaultAddress.delivery_charge : 0);
     const finalTotal = totalAmount + deliveryCharge;
     const isBelowMinOrder = min_order_amount > 0 && totalAmount < min_order_amount;
+    const isAboveMaxOrder = max_order_amount > 0 && totalAmount > max_order_amount;
     const freeDeliveryGap = !custom_delivery_charge_mode && free_delivery_above > 0 && !isFreeDelivery
         ? Math.max(0, free_delivery_above - totalAmount)
         : 0;
@@ -1186,11 +1189,16 @@ export default function Checkout({
                                                         Minimum order is ₹{min_order_amount.toFixed(2)}. Add ₹{(min_order_amount - totalAmount).toFixed(2)} more to place order.
                                                     </div>
                                                 )}
+                                                {isAboveMaxOrder && (
+                                                    <div className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-md px-3 py-2">
+                                                        Maximum order is ₹{max_order_amount.toFixed(2)}. Reduce by ₹{(totalAmount - max_order_amount).toFixed(2)}.
+                                                    </div>
+                                                )}
                                             </div>
 
                                             <Button
                                                 type="submit"
-                                                disabled={isSubmitting || !defaultAddress?.is_deliverable || isBelowMinOrder}
+                                                disabled={isSubmitting || !defaultAddress?.is_deliverable || isBelowMinOrder || isAboveMaxOrder}
                                                 className="w-full bg-primary hover:bg-primary/90 text-primary-foreground py-6 text-lg mt-6 disabled:bg-muted disabled:cursor-not-allowed"
                                             >
                                                 {isSubmitting ? (
@@ -1202,6 +1210,8 @@ export default function Checkout({
                                                     'Address Not Deliverable'
                                                 ) : isBelowMinOrder ? (
                                                     `Min. Order ₹${min_order_amount.toFixed(2)}`
+                                                ) : isAboveMaxOrder ? (
+                                                    `Max. Order ₹${max_order_amount.toFixed(2)}`
                                                 ) : checkoutData.payment_method === 'RAZORPAY' ? (
                                                     <>
                                                         <CreditCard className="mr-2 h-5 w-5" />

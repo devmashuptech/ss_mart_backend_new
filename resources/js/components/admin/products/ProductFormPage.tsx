@@ -114,6 +114,8 @@ export default function ProductFormPage({ categories, subcategories, brands, gst
         pprice: '',
         sprice: '',
         stock: '',
+        min_order_qty: '',
+        max_order_qty: '',
         discount: '0',
         tax_percentage: '0',
         hsn_code: '',
@@ -523,6 +525,24 @@ export default function ProductFormPage({ categories, subcategories, brands, gst
                                                 onChange={e => handleChange('stock', e.target.value.replace(/\D/g, ''))}
                                                 placeholder="100" disabled={loading} />
                                             {errors.stock && <p className="text-xs text-red-500">{errors.stock}</p>}
+                                        </div>
+                                    </div>
+                                    <div className="grid gap-4 sm:grid-cols-2 mb-4">
+                                        <div className="grid gap-1.5">
+                                            <Label>Min Qty / Order</Label>
+                                            <Input type="number" min="1" value={formData.min_order_qty}
+                                                onChange={e => handleChange('min_order_qty', e.target.value.replace(/\D/g, ''))}
+                                                placeholder="Store default" disabled={loading} />
+                                            <p className="text-xs text-muted-foreground">Leave blank to use Order Settings default.</p>
+                                            {errors.min_order_qty && <p className="text-xs text-red-500">{errors.min_order_qty}</p>}
+                                        </div>
+                                        <div className="grid gap-1.5">
+                                            <Label>Max Qty / Order</Label>
+                                            <Input type="number" min="1" value={formData.max_order_qty}
+                                                onChange={e => handleChange('max_order_qty', e.target.value.replace(/\D/g, ''))}
+                                                placeholder="Store default" disabled={loading} />
+                                            <p className="text-xs text-muted-foreground">Leave blank to use Order Settings default.</p>
+                                            {errors.max_order_qty && <p className="text-xs text-red-500">{errors.max_order_qty}</p>}
                                         </div>
                                     </div>
                                     <div className="grid gap-4 sm:grid-cols-3">

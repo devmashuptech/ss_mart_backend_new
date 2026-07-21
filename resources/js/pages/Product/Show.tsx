@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import { Button } from '@/components/ui/button';
@@ -10,6 +10,8 @@ import { useCart } from '@/contexts/CartContext';
 import axios from 'axios';
 import { handleApiError, handleApiResponse } from '@/lib/toast';
 import ProductCard from '@/components/ProductCard';
+import { effectiveMaxQty, effectiveMinQty, maxQtyReachedMessage } from '@/lib/orderLimits';
+import { toast } from 'sonner';
 
 interface Product {
     id: number;
@@ -34,6 +36,8 @@ interface Product {
     is_weight_based?: number | boolean;
     weight_unit?: string;
     price_per_unit?: string | number;
+    min_order_qty?: number | string | null;
+    max_order_qty?: number | string | null;
 }
 
 interface Category {
@@ -109,7 +113,10 @@ export default function Show({
     cartCount,
     isWishlisted = false,
 }: ShowProps) {
-    const [quantity, setQuantity] = useState(1);
+    const { settings } = usePage().props as any;
+    const minQty = effectiveMinQty(product, settings);
+    const maxOrderQty = effectiveMaxQty(product, settings);
+    const [quantity, setQuantity] = useState(minQty);
     const [weightInput, setWeightInput] = useState('0.5');
     const [selectedImage, setSelectedImage] = useState(product.pimg);
     const [isAddingToCart, setIsAddingToCart] = useState(false);
@@ -127,7 +134,7 @@ export default function Show({
 
     useEffect(() => {
         setSelectedImage(product.pimg);
-        setQuantity(1);
+        setQuantity(effectiveMinQty(product, settings));
         setIsInWishlist(isWishlisted);
         setShowZoom(false);
         setLightboxOpen(false);
@@ -168,13 +175,16 @@ export default function Show({
 
     const handleIncrement = () => {
         const maxStock = selectedVariant ? selectedVariant.stock : parseInt(product.stock as string);
-        if (quantity < maxStock) {
-            setQuantity(prev => prev + 1);
+        const cap = maxOrderQty ? Math.min(maxStock, maxOrderQty) : maxStock;
+        if (quantity >= cap) {
+            toast.warning(maxQtyReachedMessage(maxOrderQty && quantity >= maxOrderQty ? maxOrderQty : null));
+            return;
         }
+        setQuantity(prev => prev + 1);
     };
 
     const handleDecrement = () => {
-        if (quantity > 1) {
+        if (quantity > minQty) {
             setQuantity(prev => prev - 1);
         }
     };
@@ -186,9 +196,13 @@ export default function Show({
         }
         setIsAddingToCart(true);
         try {
-            const qty = isWeightBased ? parseFloat(weightInput) || 0.5 : quantity;
-            const cartCount = await cartService.addToCart(product.id, qty, selectedVariant?.id ?? null);
+            const isWeightBased = !!product.is_weight_based;
+            const qty = isWeightBased ? parseFloat(weightInput) || 0.5 : Math.max(quantity, minQty);
+            const { cartCount, quantity: addedQty } = await cartService.addToCart(product.id, qty, selectedVariant?.id ?? null);
             updateCartCount(cartCount);
+            if (!isWeightBased) {
+                setQuantity(addedQty);
+            }
             setAddedToCart(true);
             addCartProductId(product.id);
         } catch (error) {
@@ -507,7 +521,7 @@ export default function Show({
                                 <div>
                                     {isInStock ? (
                                         <Badge className="bg-green-500/20 text-green-500">
-                                            {isWeightBased ? 'In Stock' : `In Stock (${displayStock} available)`}
+                                            In Stock
                                         </Badge>
                                     ) : hasVariants && !allAttrsSelected ? (
                                         <Badge className="bg-muted text-muted-foreground">
@@ -606,14 +620,14 @@ export default function Show({
                                         ) : (
                                             <div>
                                                 <label className="block text-sm font-medium text-muted-foreground mb-2">
-                                                    Quantity
+                                                    Quantity{minQty > 1 ? ` (min ${minQty})` : ''}
                                                 </label>
                                                 <div className="flex items-center space-x-4">
                                                     <div className="flex items-center border border-border rounded-lg overflow-hidden">
                                                         <button
                                                             type="button"
                                                             onClick={handleDecrement}
-                                                            disabled={quantity <= 1}
+                                                            disabled={quantity <= minQty}
                                                             className="px-4 py-2 hover:bg-muted disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                                                         >
                                                             <Minus className="h-4 w-4" />
@@ -624,16 +638,23 @@ export default function Show({
                                                         <button
                                                             type="button"
                                                             onClick={handleIncrement}
-                                                            disabled={quantity >= displayStock}
                                                             className="px-4 py-2 hover:bg-muted disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                                                         >
                                                             <Plus className="h-4 w-4" />
                                                         </button>
                                                     </div>
-                                                    <span className="text-sm text-muted-foreground">
-                                                        {displayStock - quantity} remaining
-                                                    </span>
                                                 </div>
+                                                <p className="text-xs text-muted-foreground mt-2">
+                                                    Minimum quantity: {minQty}
+                                                    {maxOrderQty != null && (
+                                                        <> · Maximum quantity: {maxOrderQty}</>
+                                                    )}
+                                                </p>
+                                                {maxOrderQty != null && quantity >= maxOrderQty && (
+                                                    <p className="text-xs text-amber-600 mt-1 font-medium">
+                                                        Maximum quantity of {maxOrderQty} reached
+                                                    </p>
+                                                )}
                                             </div>
                                         )
                                     )}

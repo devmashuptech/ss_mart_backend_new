@@ -15,6 +15,7 @@ use App\Services\InventoryService;
 use App\Services\LedgerService;
 use App\Services\LoyaltyService;
 use App\Services\MSG91Service;
+use App\Services\OrderLimitService;
 use App\Services\ProductAvailabilityService;
 use App\Support\DeliveryBroadcastConfig;
 use App\Support\OrderStatus;
@@ -280,7 +281,9 @@ class OrderController extends Controller
         $hasUnavailableItems = ! empty($unavailableItems);
 
         // Custom delivery charge mode uses distance × per-km fee (via DeliveryService).
-        $minOrderAmount = floatval(Setting::get('min_order_amount', 0));
+        $orderLimits = OrderLimitService::validateOrderTotal($cartTotal);
+        $minOrderAmount = $orderLimits['min_order_amount'];
+        $maxOrderAmount = $orderLimits['max_order_amount'];
         $freeDeliveryAbove = floatval(Setting::get('free_delivery_above', 0));
         $customChargeMode = DeliveryService::isRiderDeliveryActive();
         $resolved = DeliveryService::resolveCheckoutDeliveryCharge($address, $cartTotal);
@@ -293,9 +296,11 @@ class OrderController extends Controller
             ? max(0, round($freeDeliveryAbove - $cartTotal, 2))
             : 0.0;
 
-        // Min order check
-        $isBelowMinOrder = $minOrderAmount > 0 && $cartTotal < $minOrderAmount;
-        $minOrderGap = $isBelowMinOrder ? round($minOrderAmount - $cartTotal, 2) : 0.0;
+        // Min/max order check
+        $isBelowMinOrder = $orderLimits['is_below_min_order'];
+        $isAboveMaxOrder = $orderLimits['is_above_max_order'];
+        $minOrderGap = $orderLimits['min_order_gap'];
+        $maxOrderGap = $orderLimits['max_order_gap'];
 
         // Coupon discount
         $couponCode = ! empty($validated['coupon_code']) ? trim($validated['coupon_code']) : null;
@@ -366,10 +371,13 @@ class OrderController extends Controller
                 'delivery_tip_amount' => $tipApplied['delivery_tip_amount'],
                 'delivery_tip_enabled' => $tipSettings['enabled'] && $fulfillmentType === 'rider',
                 'tip_settings' => $tipSettings,
-                // Min order
+                // Min/max order
                 'min_order_amount' => $minOrderAmount,
+                'max_order_amount' => $maxOrderAmount,
                 'is_below_min_order' => $isBelowMinOrder,
+                'is_above_max_order' => $isAboveMaxOrder,
                 'min_order_gap' => $minOrderGap,
+                'max_order_gap' => $maxOrderGap,
                 // Coupon
                 'coupon_code' => $couponCode,
                 'coupon_valid' => $couponValid,
@@ -391,7 +399,7 @@ class OrderController extends Controller
                 'cart_total' => $cartTotal,
                 'final_amount' => $finalAmount,
                 // Can proceed?
-                'can_place_order' => $isDeliverable && ! $isBelowMinOrder && ! $hasUnavailableItems,
+                'can_place_order' => $isDeliverable && ! $isBelowMinOrder && ! $isAboveMaxOrder && ! $hasUnavailableItems,
                 'unavailable_items' => $unavailableItems,
             ],
         ]);
@@ -531,6 +539,16 @@ class OrderController extends Controller
                     ], 400);
                 }
 
+                $qtyError = OrderLimitService::validateLineQty((float) $item['quantity'], $product, $product->pname);
+                if ($qtyError) {
+                    DB::rollBack();
+
+                    return response()->json([
+                        'success' => false,
+                        'message' => $qtyError,
+                    ], 400);
+                }
+
                 $itemTotal = $finalPrice * $item['quantity'];
                 $totalAmount += $itemTotal;
 
@@ -544,14 +562,14 @@ class OrderController extends Controller
                 ];
             }
 
-            // Enforce minimum order amount
-            $minOrderAmount = floatval(Setting::get('min_order_amount', 100));
-            if ($minOrderAmount > 0 && $totalAmount < $minOrderAmount) {
+            // Enforce min/max order amount
+            $orderLimits = OrderLimitService::validateOrderTotal($totalAmount);
+            if (! $orderLimits['ok']) {
                 DB::rollBack();
 
                 return response()->json([
                     'success' => false,
-                    'message' => 'Minimum order amount is ₹'.number_format($minOrderAmount, 2).'. Please add more items to your cart.',
+                    'message' => $orderLimits['message'],
                 ], 400);
             }
 
@@ -761,6 +779,29 @@ class OrderController extends Controller
                 $deliveryTime,
                 $user->country_code.$user->phone
             );
+
+            // Push notifications: customer + store admins
+            try {
+                app(FirebaseService::class)->sendOrderNotification(
+                    (int) $user->id,
+                    $orderNo,
+                    'NEW',
+                    (float) $finalAmount
+                );
+                app(FirebaseService::class)->sendNewOrderToAdmins(
+                    $orderNo,
+                    (float) $finalAmount,
+                    $user->name ?? 'Customer',
+                    $validated['payment_method'] ?? 'COD',
+                    (int) $this->storeId(),
+                    (int) $orderId
+                );
+            } catch (\Exception $e) {
+                Log::warning('Failed to send Firebase notifications for API order', [
+                    'order_no' => $orderNo,
+                    'error' => $e->getMessage(),
+                ]);
+            }
 
             Log::info('Order placed via API', [
                 'order_id' => $orderId,
@@ -1282,16 +1323,24 @@ class OrderController extends Controller
                     ], 400);
                 }
 
+                $qtyError = OrderLimitService::validateLineQty((float) $item['quantity'], $product, $product->pname);
+                if ($qtyError) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => $qtyError,
+                    ], 400);
+                }
+
                 $itemTotal = $finalPrice * $item['quantity'];
                 $totalAmount += $itemTotal;
             }
 
-            // Enforce minimum order amount
-            $minOrderAmount = floatval(Setting::get('min_order_amount', 100));
-            if ($minOrderAmount > 0 && $totalAmount < $minOrderAmount) {
+            // Enforce min/max order amount
+            $orderLimits = OrderLimitService::validateOrderTotal($totalAmount);
+            if (! $orderLimits['ok']) {
                 return response()->json([
                     'success' => false,
-                    'message' => 'Minimum order amount is ₹'.number_format($minOrderAmount, 2).'. Please add more items to your cart.',
+                    'message' => $orderLimits['message'],
                 ], 400);
             }
 
@@ -1746,6 +1795,29 @@ class OrderController extends Controller
                 );
             } catch (\Exception $e) {
                 Log::error('WhatsApp notification failed', [
+                    'order_no' => $orderNo,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+
+            // Push notifications: customer + store admins
+            try {
+                app(FirebaseService::class)->sendOrderNotification(
+                    (int) $user->id,
+                    $orderNo,
+                    'NEW',
+                    (float) $finalAmount
+                );
+                app(FirebaseService::class)->sendNewOrderToAdmins(
+                    $orderNo,
+                    (float) $finalAmount,
+                    $user->name ?? 'Customer',
+                    'RAZORPAY',
+                    (int) $this->storeId(),
+                    (int) $orderId
+                );
+            } catch (\Exception $e) {
+                Log::warning('Failed to send Firebase notifications for Razorpay order', [
                     'order_no' => $orderNo,
                     'error' => $e->getMessage(),
                 ]);

@@ -46,6 +46,18 @@ class SettingsSeeder extends Seeder
                 'value' => '100',
             ],
             [
+                'key' => 'max_order_amount',
+                'value' => '0',
+            ],
+            [
+                'key' => 'min_qty_per_product',
+                'value' => '1',
+            ],
+            [
+                'key' => 'max_qty_per_product',
+                'value' => '0',
+            ],
+            [
                 'key' => 'delivery_charge',
                 'value' => '50',
             ],

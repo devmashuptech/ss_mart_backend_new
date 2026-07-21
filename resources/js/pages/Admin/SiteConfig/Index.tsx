@@ -1236,7 +1236,10 @@ export default function SiteConfigIndex({ config }: Props) {
 
                             <div className="space-y-2">
                                 <Label className="text-sm font-semibold">Service Account JSON</Label>
-                                <p className="text-xs text-muted-foreground">Upload the Firebase Admin SDK service account key JSON file (Firebase Console → Project Settings → Service Accounts). Used for server-side push notifications.</p>
+                                <p className="text-xs text-muted-foreground">
+                                    Upload the Firebase Admin SDK service account key JSON (Firebase Console → Project Settings → Service Accounts → Generate new private key).
+                                    It must be from the same Firebase project as the mobile app (<span className="font-mono">ecomdeliveryone</span>), otherwise Mdaddy / app pushes will fail.
+                                </p>
                                 <div className="flex items-center gap-3">
                                     <input
                                         ref={serviceAccountInputRef}

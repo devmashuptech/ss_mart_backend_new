@@ -6,6 +6,8 @@ import { useCart } from '@/contexts/CartContext';
 import axios from 'axios';
 import { handleApiError, handleApiResponse } from '@/lib/toast';
 import LoginPromptModal from '@/components/LoginPromptModal';
+import { effectiveMinQty, effectiveMaxQty, maxQtyReachedMessage } from '@/lib/orderLimits';
+import { toast } from 'sonner';
 
 interface Product {
     id: number;
@@ -21,6 +23,7 @@ interface Product {
     is_weight_based?: number | boolean;
     weight_unit?: string;
     price_per_unit?: string | number;
+    min_order_qty?: number | string | null;
 }
 
 interface FeaturedProductCardProps {
@@ -31,6 +34,8 @@ interface FeaturedProductCardProps {
 export default function FeaturedProductCard({ product, isWishlisted = false }: FeaturedProductCardProps) {
     const { auth, settings } = usePage().props as any;
     const showStockQty = settings?.show_stock_quantity === '1' || settings?.show_stock_quantity === true;
+    const minQty = effectiveMinQty(product, settings);
+    const maxOrderQty = effectiveMaxQty(product, settings);
 
     const isWeightBased = !!product.is_weight_based;
     const weightUnit = product.weight_unit || 'kg';
@@ -55,17 +60,17 @@ export default function FeaturedProductCard({ product, isWishlisted = false }: F
     // Reflect server-side cart state on mount / when cartProductIds loads
     useEffect(() => {
         if (cartProductIds.has(product.id)) {
-            setQuantity(1);
+            setQuantity(minQty);
         }
-    }, [cartProductIds, product.id]);
+    }, [cartProductIds, product.id, minQty]);
 
     const handleAddToCart = async () => {
         setIsLoading(true);
         try {
-            const qty = isWeightBased ? parseFloat(weightInput) || 0.5 : 1;
-            const cartCount = await cartService.addToCart(product.id, qty);
+            const qty = isWeightBased ? parseFloat(weightInput) || 0.5 : minQty;
+            const { cartCount, quantity: addedQty } = await cartService.addToCart(product.id, qty);
             updateCartCount(cartCount);
-            setQuantity(1);
+            setQuantity(addedQty);
             addCartProductId(product.id);
         } catch {
             // handled by cartService
@@ -75,6 +80,17 @@ export default function FeaturedProductCard({ product, isWishlisted = false }: F
     };
 
     const handleIncrement = async () => {
+        const stockQty = parseInt(product.stock) || 0;
+        const cap = maxOrderQty != null ? Math.min(stockQty, maxOrderQty) : stockQty;
+        if (quantity >= cap) {
+            toast.warning(
+                maxQtyReachedMessage(
+                    maxOrderQty != null && quantity >= maxOrderQty ? maxOrderQty : null,
+                    product.pname,
+                ),
+            );
+            return;
+        }
         setIsLoading(true);
         try {
             const { cartCount } = await cartService.updateCart(product.id, quantity + 1);
@@ -89,7 +105,8 @@ export default function FeaturedProductCard({ product, isWishlisted = false }: F
     const handleDecrement = async () => {
         setIsLoading(true);
         try {
-            const newQty = quantity - 1;
+            // Dropping below min removes the line instead of erroring
+            const newQty = quantity <= minQty ? 0 : quantity - 1;
             const { cartCount } = await cartService.updateCart(product.id, newQty);
             updateCartCount(cartCount);
             setQuantity(newQty);

@@ -5,13 +5,13 @@ importScripts('https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js'
 importScripts('https://www.gstatic.com/firebasejs/10.7.1/firebase-messaging-compat.js');
 
 const firebaseConfig = {
-    apiKey: 'AIzaSyDwk5IFKqxPbHRB1aCkOrs2a29P8P8MV5M',
-    authDomain: 'ecommercedaddy-83f2a.firebaseapp.com',
-    projectId: 'ecommercedaddy-83f2a',
-    storageBucket: 'ecommercedaddy-83f2a.firebasestorage.app',
-    messagingSenderId: '308293585869',
-    appId: '1:308293585869:web:d5e1bda1b0f95397759284',
-    measurementId: 'G-YMTX09Q4KQ',
+    apiKey: '',
+    authDomain: 'ssmartt.co.in',
+    projectId: '',
+    storageBucket: '',
+    messagingSenderId: '',
+    appId: '',
+    measurementId: '',
 };
 
 firebase.initializeApp(firebaseConfig);

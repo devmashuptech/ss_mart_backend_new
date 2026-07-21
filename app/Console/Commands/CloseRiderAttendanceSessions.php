@@ -9,13 +9,13 @@ class CloseRiderAttendanceSessions extends Command
 {
     protected $signature = 'rider:close-attendance-sessions';
 
-    protected $description = 'Auto-close rider attendance sessions left open from previous days';
+    protected $description = 'Split overnight rider attendance at midnight and continue today from 12:00 AM when still online';
 
     public function handle(RiderAttendanceService $attendance): int
     {
         $closed = $attendance->closeStaleOpenSessions();
 
-        $this->info("Closed {$closed} stale attendance session(s).");
+        $this->info("Split/closed {$closed} overnight attendance session(s).");
 
         return self::SUCCESS;
     }

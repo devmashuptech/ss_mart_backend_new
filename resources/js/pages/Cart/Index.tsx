@@ -1,5 +1,5 @@
 import React from 'react';
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import BannerCarousel from '@/components/BannerCarousel';
@@ -9,6 +9,8 @@ import { cartService, CartItem } from '@/lib/cart';
 import { useState, useEffect } from 'react';
 import { handleApiResponse } from '@/lib/toast';
 import { useCart } from '@/contexts/CartContext';
+import { effectiveMaxQty, maxAllowedQty, maxQtyReachedMessage } from '@/lib/orderLimits';
+import { toast } from 'sonner';
 
 interface Banner {
     id: number;
@@ -25,12 +27,14 @@ interface CartProps {
 
 export default function Cart({ cartCount, banners, custom_delivery_charge_mode = false }: CartProps) {
     const { updateCartCount } = useCart();
+    const { settings } = usePage().props as any;
     const [cartData, setCartData] = useState<{
         cart: CartItem[];
         totalAmount: number;
         itemCount: number;
         deliveryCharge: number;
         min_order_amount: number;
+        max_order_amount: number;
         free_delivery_above: number;
     }>({
         cart: [],
@@ -38,6 +42,7 @@ export default function Cart({ cartCount, banners, custom_delivery_charge_mode =
         itemCount: 0,
         deliveryCharge: 0,
         min_order_amount: 0,
+        max_order_amount: 0,
         free_delivery_above: 0,
     });
     const [loading, setLoading] = useState(true);
@@ -135,6 +140,7 @@ export default function Cart({ cartCount, banners, custom_delivery_charge_mode =
 
     const isEmpty = !cartData.cart || cartData.cart.length === 0;
     const isBelowMinOrder = cartData.min_order_amount > 0 && cartData.totalAmount < cartData.min_order_amount;
+    const isAboveMaxOrder = (cartData.max_order_amount ?? 0) > 0 && cartData.totalAmount > cartData.max_order_amount;
     const freeDeliveryGap = !custom_delivery_charge_mode && cartData.free_delivery_above > 0 && cartData.deliveryCharge > 0
         ? Math.max(0, cartData.free_delivery_above - cartData.totalAmount)
         : 0;
@@ -205,7 +211,10 @@ export default function Cart({ cartCount, banners, custom_delivery_charge_mode =
                                         {cartData.cart.map((item) => {
                                             const cartKey = item.cart_key ?? String(item.product.id);
                                             const isUpdating = updatingItems.has(cartKey);
-                                            const maxStock = item.variant ? item.variant.stock : parseInt(item.product.stock);
+                                            const maxStock = item.variant?.stock ?? parseInt(item.product.stock);
+                                            const maxOrder = item.max_order_qty ?? effectiveMaxQty(item.product, settings);
+                                            const maxAllowed = maxAllowedQty(maxStock, { max_order_qty: maxOrder }, settings);
+                                            const atMaxQty = item.quantity >= maxAllowed;
 
                                             return (
                                                 <div
@@ -323,20 +332,41 @@ export default function Cart({ cartCount, banners, custom_delivery_charge_mode =
                                                                         {item.quantity}
                                                                     </span>
                                                                     <button
-                                                                        onClick={() =>
+                                                                        onClick={() => {
+                                                                            if (atMaxQty) {
+                                                                                toast.warning(
+                                                                                    maxQtyReachedMessage(
+                                                                                        maxOrder != null && item.quantity >= maxOrder ? maxOrder : null,
+                                                                                        item.product.pname,
+                                                                                    ),
+                                                                                );
+                                                                                return;
+                                                                            }
                                                                             handleUpdateQuantity(
                                                                                 cartKey,
                                                                                 item.product.id,
                                                                                 item.variant_id ?? null,
                                                                                 item.quantity + 1
-                                                                            )
-                                                                        }
-                                                                        disabled={isUpdating || item.quantity >= maxStock}
-                                                                        className="p-1 border border-border rounded hover:bg-muted disabled:opacity-50"
+                                                                            );
+                                                                        }}
+                                                                        disabled={isUpdating}
+                                                                        className={`p-1 border border-border rounded hover:bg-muted disabled:opacity-50 ${atMaxQty ? 'opacity-50' : ''}`}
                                                                     >
                                                                         <Plus className="w-4 h-4" />
                                                                     </button>
                                                                 </div>
+                                                            )}
+                                                            {(maxOrder != null || item.min_order_qty) && (
+                                                                <p className="text-xs text-muted-foreground mt-1">
+                                                                    {item.min_order_qty ? `Min ${item.min_order_qty}` : null}
+                                                                    {item.min_order_qty && maxOrder != null ? ' · ' : null}
+                                                                    {maxOrder != null ? `Max ${maxOrder}` : null}
+                                                                </p>
+                                                            )}
+                                                            {atMaxQty && maxOrder != null && item.quantity >= maxOrder && (
+                                                                <p className="text-xs text-amber-600 font-medium mt-1">
+                                                                    Maximum quantity reached
+                                                                </p>
                                                             )}
 
                                                             <p className="font-semibold text-foreground">
@@ -407,15 +437,20 @@ export default function Cart({ cartCount, banners, custom_delivery_charge_mode =
                                                     Minimum order amount is ₹{cartData.min_order_amount.toFixed(2)}. Add ₹{(cartData.min_order_amount - cartData.totalAmount).toFixed(2)} more to checkout.
                                                 </div>
                                             )}
+                                            {isAboveMaxOrder && (
+                                                <div className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-md px-3 py-2">
+                                                    Maximum order amount is ₹{cartData.max_order_amount.toFixed(2)}. Reduce cart by ₹{(cartData.totalAmount - cartData.max_order_amount).toFixed(2)}.
+                                                </div>
+                                            )}
                                         </div>
 
                                         <Button
                                             onClick={handleCheckout}
-                                            disabled={isBelowMinOrder}
+                                            disabled={isBelowMinOrder || isAboveMaxOrder}
                                             className="w-full bg-primary hover:bg-primary/90 text-white py-6 text-lg disabled:bg-muted disabled:cursor-not-allowed"
                                         >
-                                            {isBelowMinOrder ? 'Min. Order Not Met' : 'Proceed to Checkout'}
-                                            {!isBelowMinOrder && <ArrowRight className="ml-2 h-5 w-5" />}
+                                            {isBelowMinOrder ? 'Min. Order Not Met' : isAboveMaxOrder ? 'Max. Order Exceeded' : 'Proceed to Checkout'}
+                                            {!isBelowMinOrder && !isAboveMaxOrder && <ArrowRight className="ml-2 h-5 w-5" />}
                                         </Button>
 
                                         {/* Additional Info */}

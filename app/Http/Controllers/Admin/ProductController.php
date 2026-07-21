@@ -75,6 +75,13 @@ class ProductController extends Controller
 
     public function store(Request $request): JsonResponse
     {
+        $request->merge([
+            'min_order_qty' => $request->input('min_order_qty') === '' || $request->input('min_order_qty') === null
+                ? null : $request->input('min_order_qty'),
+            'max_order_qty' => $request->input('max_order_qty') === '' || $request->input('max_order_qty') === null
+                ? null : $request->input('max_order_qty'),
+        ]);
+
         $validated = $request->validate([
             'pname' => 'required|string|max:500',
             'sname' => 'required|string|max:500',
@@ -86,6 +93,8 @@ class ProductController extends Controller
             'pprice' => 'nullable|numeric|min:0',
             'sprice' => 'nullable|numeric|min:0',
             'stock' => 'nullable|integer|min:0',
+            'min_order_qty' => 'nullable|integer|min:1',
+            'max_order_qty' => 'nullable|integer|min:1',
             'discount' => 'nullable|integer|min:0|max:100',
             'tax_percentage' => 'nullable|numeric|min:0|max:100',
             'hsn_code' => 'nullable|string|max:20',
@@ -151,6 +160,14 @@ class ProductController extends Controller
         $validated['is_weight_based'] = $isWeightBased ? 1 : 0;
         $validated['weight_unit'] = $isWeightBased ? $request->input('weight_unit') : null;
         $validated['price_per_unit'] = $isWeightBased ? floatval($request->input('price_per_unit', 0)) : null;
+        $validated['min_order_qty'] = ! empty($validated['min_order_qty']) ? (int) $validated['min_order_qty'] : null;
+        $validated['max_order_qty'] = ! empty($validated['max_order_qty']) ? (int) $validated['max_order_qty'] : null;
+        if ($validated['min_order_qty'] && $validated['max_order_qty'] && $validated['max_order_qty'] < $validated['min_order_qty']) {
+            return response()->json([
+                'type' => 'error',
+                'message' => 'Max order qty must be greater than or equal to min order qty.',
+            ], 422);
+        }
 
         unset($validated['images'], $validated['ai_image_url'], $validated['features']);
 
@@ -174,6 +191,13 @@ class ProductController extends Controller
             return response()->json(['type' => 'error', 'message' => 'Product not found'], 404);
         }
 
+        $request->merge([
+            'min_order_qty' => $request->input('min_order_qty') === '' || $request->input('min_order_qty') === null
+                ? null : $request->input('min_order_qty'),
+            'max_order_qty' => $request->input('max_order_qty') === '' || $request->input('max_order_qty') === null
+                ? null : $request->input('max_order_qty'),
+        ]);
+
         $validated = $request->validate([
             'pname' => 'required|string|max:500',
             'sname' => 'required|string|max:500',
@@ -185,6 +209,8 @@ class ProductController extends Controller
             'pprice' => 'nullable|numeric|min:0',
             'sprice' => 'nullable|numeric|min:0',
             'stock' => 'nullable|integer|min:0',
+            'min_order_qty' => 'nullable|integer|min:1',
+            'max_order_qty' => 'nullable|integer|min:1',
             'discount' => 'nullable|integer|min:0|max:100',
             'tax_percentage' => 'nullable|numeric|min:0|max:100',
             'hsn_code' => 'nullable|string|max:20',
@@ -265,6 +291,16 @@ class ProductController extends Controller
         $validated['is_weight_based'] = $isWeightBased ? 1 : 0;
         $validated['weight_unit'] = $isWeightBased ? $request->input('weight_unit') : null;
         $validated['price_per_unit'] = $isWeightBased ? floatval($request->input('price_per_unit', 0)) : null;
+        $validated['min_order_qty'] = array_key_exists('min_order_qty', $validated) && ! empty($validated['min_order_qty'])
+            ? (int) $validated['min_order_qty'] : null;
+        $validated['max_order_qty'] = array_key_exists('max_order_qty', $validated) && ! empty($validated['max_order_qty'])
+            ? (int) $validated['max_order_qty'] : null;
+        if ($validated['min_order_qty'] && $validated['max_order_qty'] && $validated['max_order_qty'] < $validated['min_order_qty']) {
+            return response()->json([
+                'type' => 'error',
+                'message' => 'Max order qty must be greater than or equal to min order qty.',
+            ], 422);
+        }
 
         unset($validated['images'], $validated['deleted_images'], $validated['ai_image_url'], $validated['features']);
 

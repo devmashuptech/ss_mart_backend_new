@@ -24,6 +24,9 @@ class AppInfoController extends Controller
         'currency_symbol',
         'tax_percentage',
         'min_order_amount',
+        'max_order_amount',
+        'min_qty_per_product',
+        'max_qty_per_product',
         'delivery_charge',
         'free_delivery_above',
         'order_prefix',
@@ -54,6 +57,9 @@ class AppInfoController extends Controller
     private const NUMERIC_KEYS = [
         'tax_percentage',
         'min_order_amount',
+        'max_order_amount',
+        'min_qty_per_product',
+        'max_qty_per_product',
         'delivery_charge',
         'free_delivery_above',
     ];

@@ -6,6 +6,7 @@ import { useCart } from '@/contexts/CartContext';
 import axios from 'axios';
 import { handleApiError, handleApiResponse } from '@/lib/toast';
 import LoginPromptModal from './LoginPromptModal';
+import { effectiveMinQty } from '@/lib/orderLimits';
 
 interface Product {
     id: number;
@@ -21,6 +22,7 @@ interface Product {
     is_weight_based?: number | boolean;
     weight_unit?: string;
     price_per_unit?: string | number;
+    min_order_qty?: number | string | null;
 }
 
 interface ProductCardProps {
@@ -31,6 +33,7 @@ interface ProductCardProps {
 export default function ProductCard({ product, isWishlisted = false }: ProductCardProps) {
     const { auth, settings } = usePage().props as any;
     const showStockQty = settings?.show_stock_quantity === '1' || settings?.show_stock_quantity === true;
+    const minQty = effectiveMinQty(product, settings);
 
     const isWeightBased = !!product.is_weight_based;
     const weightUnit = product.weight_unit || 'kg';
@@ -54,17 +57,17 @@ export default function ProductCard({ product, isWishlisted = false }: ProductCa
     // Reflect server-side cart state on mount / when cartProductIds loads
     useEffect(() => {
         if (cartProductIds.has(product.id)) {
-            setQuantity(1);
+            setQuantity(minQty);
         }
-    }, [cartProductIds, product.id]);
+    }, [cartProductIds, product.id, minQty]);
 
     const handleAddToCart = async () => {
         setIsLoading(true);
         try {
-            const qty = isWeightBased ? parseFloat(weightInput) || 0.5 : 1;
-            const cartCount = await cartService.addToCart(product.id, qty);
+            const qty = isWeightBased ? parseFloat(weightInput) || 0.5 : minQty;
+            const { cartCount, quantity: addedQty } = await cartService.addToCart(product.id, qty);
             updateCartCount(cartCount);
-            setQuantity(1);
+            setQuantity(addedQty);
             addCartProductId(product.id);
         } catch (error) {
             // Error already handled by cartService

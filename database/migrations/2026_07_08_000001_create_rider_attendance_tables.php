@@ -13,8 +13,8 @@ return new class extends Migration
             $table->foreignId('rider_id')->constrained('users')->cascadeOnDelete();
             $table->unsignedBigInteger('store_id');
             $table->date('attendance_date');
-            $table->timestamp('check_in_at');
-            $table->timestamp('check_out_at')->nullable();
+            $table->dateTime('check_in_at');
+            $table->dateTime('check_out_at')->nullable();
             $table->string('status', 20)->default('working');
             $table->unsignedInteger('work_seconds')->default(0);
             $table->unsignedInteger('break_seconds')->default(0);
@@ -32,8 +32,8 @@ return new class extends Migration
         Schema::create('rider_attendance_breaks', function (Blueprint $table) {
             $table->id();
             $table->foreignId('session_id')->constrained('rider_attendance_sessions')->cascadeOnDelete();
-            $table->timestamp('started_at');
-            $table->timestamp('ended_at')->nullable();
+            $table->dateTime('started_at');
+            $table->dateTime('ended_at')->nullable();
             $table->unsignedInteger('duration_seconds')->default(0);
             $table->timestamps();
 

@@ -5,6 +5,8 @@ namespace App\Services;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Kreait\Firebase\Factory;
+use Kreait\Firebase\Messaging\AndroidConfig;
+use Kreait\Firebase\Messaging\ApnsConfig;
 use Kreait\Firebase\Messaging\CloudMessage;
 use Kreait\Firebase\Messaging\Notification;
 
@@ -16,8 +18,63 @@ class FirebaseService
     {
         $credentialsPath = storage_path('firebase/firebase-service-account.json');
 
+        if (! is_file($credentialsPath)) {
+            Log::error('Firebase service account missing', ['path' => $credentialsPath]);
+            throw new \RuntimeException('Firebase service account JSON is missing. Upload it in Admin → Site Config → Firebase.');
+        }
+
+        $projectId = json_decode((string) file_get_contents($credentialsPath), true)['project_id'] ?? 'unknown';
+        Log::debug('Firebase messaging init', ['project_id' => $projectId]);
+
         $factory = (new Factory)->withServiceAccount($credentialsPath);
         $this->messaging = $factory->createMessaging();
+    }
+
+    /**
+     * Build a CloudMessage. New-order alerts use custom `order_alert` sound.
+     */
+    protected function buildMessage(string $title, string $body, array $data = [], ?string $imageUrl = null): CloudMessage
+    {
+        $notificationData = ['title' => $title, 'body' => $body];
+        if ($imageUrl) {
+            $notificationData['image'] = $imageUrl;
+        }
+
+        $isNewOrder = ($data['type'] ?? '') === 'new_order';
+        // Android: res/raw/order_alert.wav → sound name without extension
+        // iOS: order_alert.caf in app bundle (most reliable for APNs)
+        // Channel id must stay in sync with MainActivity / FCMService
+        $androidSound = $isNewOrder ? 'order_alert' : 'default';
+        $androidChannel = $isNewOrder ? 'ssmart_order_alerts_v3' : 'ssmart_alerts';
+        $iosSound = $isNewOrder ? 'order_alert.caf' : 'default';
+
+        $android = AndroidConfig::fromArray([
+            'priority' => 'high',
+            'notification' => [
+                'sound' => $androidSound,
+                'channel_id' => $androidChannel,
+                'default_sound' => ! $isNewOrder,
+                'default_vibrate_timings' => true,
+                'notification_priority' => 'PRIORITY_MAX',
+            ],
+        ]);
+
+        $apns = ApnsConfig::new()
+            ->withSound($iosSound)
+            ->withBadge(1);
+
+        $message = CloudMessage::new()
+            ->withNotification(Notification::fromArray($notificationData))
+            ->withData($data)
+            ->withAndroidConfig($android)
+            ->withApnsConfig($apns)
+            ->withHighestPossiblePriority();
+
+        if (! $isNewOrder) {
+            $message = $message->withDefaultSounds();
+        }
+
+        return $message;
     }
 
     /**
@@ -26,9 +83,8 @@ class FirebaseService
     public function sendToDevice(string $token, string $title, string $body, array $data = [])
     {
         try {
-            $message = CloudMessage::withTarget('token', $token)
-                ->withNotification(Notification::create($title, $body))
-                ->withData($data);
+            $message = $this->buildMessage($title, $body, $data)
+                ->toToken($token);
 
             $this->messaging->send($message);
 
@@ -62,18 +118,30 @@ class FirebaseService
     public function sendToMultipleDevices(array $tokens, string $title, string $body, array $data = [], ?string $imageUrl = null)
     {
         try {
-            $notificationData = ['title' => $title, 'body' => $body];
-            if ($imageUrl) {
-                $notificationData['image'] = $imageUrl;
+            $message = $this->buildMessage($title, $body, $data, $imageUrl);
+
+            $report = $this->messaging->sendMulticast($message, $tokens);
+
+            if ($report->hasFailures()) {
+                foreach ($report->failures()->getItems() as $failure) {
+                    $error = $failure->error()?->getMessage() ?? 'unknown';
+                    $failedToken = $failure->target()->value();
+                    Log::warning('Firebase multicast item failed', [
+                        'error' => $error,
+                        'token' => substr($failedToken, 0, 20).'...',
+                    ]);
+
+                    if (str_contains($error, 'not-registered') ||
+                        str_contains($error, 'invalid-registration') ||
+                        str_contains($error, 'UNREGISTERED')) {
+                        DB::table('fcm_tokens')
+                            ->where('token', $failedToken)
+                            ->update(['is_active' => 0]);
+                    }
+                }
             }
 
-            $message = CloudMessage::new()
-                ->withNotification(Notification::fromArray($notificationData))
-                ->withData($data);
-
-            $this->messaging->sendMulticast($message, $tokens);
-
-            return true;
+            return $report->successes()->count() > 0;
         } catch (\Exception $e) {
             Log::error('Firebase send to multiple devices failed', [
                 'error' => $e->getMessage(),
@@ -107,18 +175,68 @@ class FirebaseService
      */
     public function sendToAdmins(string $title, string $body, array $data = [])
     {
-        $adminTokens = DB::table('fcm_tokens')
-            ->join('users', 'fcm_tokens.user_id', '=', 'users.id')
-            ->where('users.role', 'admin')
-            ->where('fcm_tokens.is_active', 1)
-            ->pluck('fcm_tokens.token')
-            ->toArray();
+        $adminTokens = $this->resolveAdminTokens(null);
 
         if (empty($adminTokens)) {
             return false;
         }
 
         return $this->sendToMultipleDevices($adminTokens, $title, $body, $data);
+    }
+
+    /**
+     * Send notification to admin users of a specific store.
+     * Prefer Mdaddy phone tokens (android/ios/mobile); fall back to all admin devices.
+     * Also includes super-admins. Falls back to all admins if none found.
+     */
+    public function sendToStoreAdmins(int $storeId, string $title, string $body, array $data = [])
+    {
+        $adminTokens = $this->resolveAdminTokens($storeId);
+
+        if (empty($adminTokens)) {
+            return $this->sendToAdmins($title, $body, $data);
+        }
+
+        return $this->sendToMultipleDevices($adminTokens, $title, $body, $data);
+    }
+
+    /**
+     * Resolve FCM tokens for store admins / super-admins.
+     * Prefers phone app devices so Mdaddy admin phones get new-order alerts.
+     */
+    protected function resolveAdminTokens(?int $storeId): array
+    {
+        $query = DB::table('fcm_tokens')
+            ->join('users', 'fcm_tokens.user_id', '=', 'users.id')
+            ->where('fcm_tokens.is_active', 1)
+            ->where(function ($q) use ($storeId) {
+                if ($storeId !== null) {
+                    $q->where(function ($inner) use ($storeId) {
+                        $inner->where('users.role', 'admin')
+                            ->where('users.store_id', $storeId);
+                    })->orWhere('users.is_super_admin', 1);
+                } else {
+                    $q->where('users.role', 'admin')
+                        ->orWhere('users.is_super_admin', 1);
+                }
+            });
+
+        $mobileTokens = (clone $query)
+            ->whereIn('fcm_tokens.device_type', ['android', 'ios', 'mobile'])
+            ->pluck('fcm_tokens.token')
+            ->unique()
+            ->values()
+            ->toArray();
+
+        if (! empty($mobileTokens)) {
+            return $mobileTokens;
+        }
+
+        return $query
+            ->pluck('fcm_tokens.token')
+            ->unique()
+            ->values()
+            ->toArray();
     }
 
     /**
@@ -253,18 +371,29 @@ class FirebaseService
     /**
      * Send new order notification to admins
      */
-    public function sendNewOrderNotificationToAdmins(string $orderNo, float $amount, string $customerName)
+    public function sendNewOrderNotificationToAdmins(string $orderNo, float $amount, string $customerName, ?int $storeId = null, ?int $orderId = null)
     {
-        return $this->sendToAdmins(
-            '🔔 New Order Received!',
-            "New order #$orderNo from $customerName for ₹".number_format($amount, 2),
-            [
-                'type' => 'new_order',
-                'order_no' => $orderNo,
-                'amount' => (string) $amount,
-                'customer_name' => $customerName,
-            ]
-        );
+        $data = [
+            'type' => 'new_order',
+            'order_no' => $orderNo,
+            'amount' => (string) $amount,
+            'customer_name' => $customerName,
+        ];
+        if ($orderId !== null) {
+            $data['order_id'] = (string) $orderId;
+        }
+        if ($storeId !== null) {
+            $data['store_id'] = (string) $storeId;
+        }
+
+        $title = '🔔 New Order Received!';
+        $body = "New order #$orderNo from $customerName for ₹".number_format($amount, 2);
+
+        if ($storeId !== null) {
+            return $this->sendToStoreAdmins($storeId, $title, $body, $data);
+        }
+
+        return $this->sendToAdmins($title, $body, $data);
     }
 
     /**
@@ -338,19 +467,36 @@ class FirebaseService
     /**
      * Send new order notification to admins (alias for sendNewOrderNotificationToAdmins)
      */
-    public function sendNewOrderToAdmins(string $orderNo, float $amount, string $customerName, string $paymentMethod = 'COD')
-    {
-        return $this->sendToAdmins(
-            '🔔 New Order Received!',
-            "New order #$orderNo from $customerName for ₹".number_format($amount, 2)." ($paymentMethod)",
-            [
-                'type' => 'new_order',
-                'order_no' => $orderNo,
-                'amount' => (string) $amount,
-                'customer_name' => $customerName,
-                'payment_method' => $paymentMethod,
-            ]
-        );
+    public function sendNewOrderToAdmins(
+        string $orderNo,
+        float $amount,
+        string $customerName,
+        string $paymentMethod = 'COD',
+        ?int $storeId = null,
+        ?int $orderId = null
+    ) {
+        $data = [
+            'type' => 'new_order',
+            'order_no' => $orderNo,
+            'amount' => (string) $amount,
+            'customer_name' => $customerName,
+            'payment_method' => $paymentMethod,
+        ];
+        if ($orderId !== null) {
+            $data['order_id'] = (string) $orderId;
+        }
+        if ($storeId !== null) {
+            $data['store_id'] = (string) $storeId;
+        }
+
+        $title = '🔔 New Order Received!';
+        $body = "New order #$orderNo from $customerName for ₹".number_format($amount, 2)." ($paymentMethod)";
+
+        if ($storeId !== null) {
+            return $this->sendToStoreAdmins($storeId, $title, $body, $data);
+        }
+
+        return $this->sendToAdmins($title, $body, $data);
     }
 
     /**

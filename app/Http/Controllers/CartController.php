@@ -3,11 +3,13 @@
 namespace App\Http\Controllers;
 
 use App\Models\Setting;
+use App\Services\DealService;
+use App\Services\DeliveryService;
+use App\Services\OrderLimitService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Session;
-use App\Services\DeliveryService;
-use App\Services\DealService;
 
 class CartController extends Controller
 {
@@ -102,6 +104,10 @@ class CartController extends Controller
                 $itemTotal = $effectivePrice * $quantity;
                 $totalAmount += $itemTotal;
 
+                // Expose effective limits for storefront qty UI
+                $product->min_order_qty = OrderLimitService::effectiveMinQty($product);
+                $product->max_order_qty = OrderLimitService::effectiveMaxQty($product);
+
                 $cartItems[] = [
                     'product'        => $product,
                     'variant_id'     => $variantId,
@@ -110,6 +116,7 @@ class CartController extends Controller
                         'sku'        => $variant->sku,
                         'price'      => $variant->price,
                         'sale_price' => $variant->sale_price,
+                        'stock'      => $variant->stock,
                         'label'      => $variant->attributeValues->map(fn ($av) => $av->value)->join(' / '),
                     ] : null,
                     'cart_key'       => (string) $cartKey,
@@ -117,6 +124,8 @@ class CartController extends Controller
                     'free_qty'       => $freeQty,
                     'total_qty'      => $totalQty,
                     'itemTotal'      => $itemTotal,
+                    'min_order_qty'  => $product->min_order_qty,
+                    'max_order_qty'  => $product->max_order_qty,
                     'deal_price'     => (! $variant && $deal) ? floatval($deal->deal_price) : null,
                     'original_price' => $variant ? floatval($variant->price) : floatval($product->sprice),
                     'deal'           => (! $variant && $deal) ? [
@@ -134,9 +143,9 @@ class CartController extends Controller
 
         // Get delivery charge from default address if user is logged in
         $deliveryCharge = 0;
-        if (auth()->check()) {
+        if (Auth::check()) {
             $defaultAddress = DB::table('addresses')
-                ->where('user_id', auth()->id())
+                ->where('user_id', Auth::id())
                 ->where('is_default', 1)
                 ->first();
 
@@ -149,7 +158,8 @@ class CartController extends Controller
             }
         }
 
-        $minOrderAmount   = floatval(Setting::get('min_order_amount', 100));
+        $minOrderAmount   = OrderLimitService::minOrderAmount();
+        $maxOrderAmount   = OrderLimitService::maxOrderAmount();
         $freeDeliveryAbove = floatval(Setting::get('free_delivery_above', 500));
 
         // Apply free delivery threshold
@@ -163,6 +173,7 @@ class CartController extends Controller
             'itemCount'          => count($cart),
             'deliveryCharge'     => $deliveryCharge,
             'min_order_amount'   => $minOrderAmount,
+            'max_order_amount'   => $maxOrderAmount,
             'free_delivery_above' => $freeDeliveryAbove,
         ];
     }
@@ -216,6 +227,31 @@ class CartController extends Controller
         // Get current cart
         $cart = Session::get('cart', []);
 
+        // First add: bump piece products up to the minimum order qty
+        $minQty = OrderLimitService::effectiveMinQty($product);
+        $isWeightBased = ! empty($product->is_weight_based);
+        if (! $isWeightBased && ! isset($cart[$cartKey]) && $quantity < $minQty) {
+            $quantity = (float) $minQty;
+        }
+
+        // Re-check stock after possible min-qty bump
+        if ($variantId && $variant && $variant->stock < $quantity) {
+            return response()->json([
+                'type' => 'warning',
+                'message' => $minQty > 1
+                    ? "Minimum quantity is {$minQty}, but only {$variant->stock} available."
+                    : 'Insufficient stock for this variant',
+            ], 400);
+        }
+        if (! $variantId && ! $isWeightBased && intval($product->stock) < $quantity) {
+            return response()->json([
+                'type' => 'warning',
+                'message' => $minQty > 1
+                    ? "Minimum quantity is {$minQty}, but only {$product->stock} available."
+                    : 'Insufficient stock available',
+            ], 400);
+        }
+
         // Add or update quantity
         if (isset($cart[$cartKey])) {
             $newQuantity = $cart[$cartKey] + $quantity;
@@ -226,16 +262,27 @@ class CartController extends Controller
                     'type' => 'warning',
                     'message' => 'Cannot add more. Only '.$variant->stock.' items available',
                 ], 400);
-            } elseif (! $variantId && ! $product->is_weight_based && intval($product->stock) < $newQuantity) {
+            } elseif (! $variantId && ! $isWeightBased && intval($product->stock) < $newQuantity) {
                 return response()->json([
                     'type' => 'warning',
                     'message' => 'Cannot add more. Only '.$product->stock.' items available',
                 ], 400);
             }
 
+            $qtyError = OrderLimitService::validateLineQty((float) $newQuantity, $product, $product->pname);
+            if ($qtyError) {
+                return response()->json(['type' => 'warning', 'message' => $qtyError], 400);
+            }
+
             $cart[$cartKey] = $newQuantity;
+            $finalQty = $newQuantity;
         } else {
+            $qtyError = OrderLimitService::validateLineQty($quantity, $product, $product->pname);
+            if ($qtyError) {
+                return response()->json(['type' => 'warning', 'message' => $qtyError], 400);
+            }
             $cart[$cartKey] = $quantity;
+            $finalQty = $quantity;
         }
 
         Session::put('cart', $cart);
@@ -244,6 +291,8 @@ class CartController extends Controller
             'type' => 'success',
             'message' => 'Product added to cart successfully',
             'cartCount' => count($cart),
+            'quantity' => $finalQty,
+            'min_order_qty' => $minQty,
         ]);
     }
 
@@ -270,6 +319,7 @@ class CartController extends Controller
                 if ($variant && $variant->stock < $quantity) {
                     return response()->json(['type' => 'warning', 'message' => 'Only '.$variant->stock.' items available'], 400);
                 }
+                $product = DB::table('product')->where('store_id', $this->storeId())->where('id', $productId)->first();
             } else {
                 $product = DB::table('product')->where('store_id', $this->storeId())->where('id', $productId)->where('status', 1)->first();
                 if (! $product) {
@@ -277,6 +327,12 @@ class CartController extends Controller
                 }
                 if (! $product->is_weight_based && intval($product->stock) < $quantity) {
                     return response()->json(['type' => 'warning', 'message' => 'Only '.$product->stock.' items available'], 400);
+                }
+            }
+            if ($product) {
+                $qtyError = OrderLimitService::validateLineQty($quantity, $product, $product->pname);
+                if ($qtyError) {
+                    return response()->json(['type' => 'warning', 'message' => $qtyError], 400);
                 }
             }
             $cart[$cartKey] = $quantity;

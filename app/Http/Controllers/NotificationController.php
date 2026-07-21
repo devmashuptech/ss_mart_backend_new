@@ -28,10 +28,9 @@ class NotificationController extends Controller
             'browser' => 'nullable|string|max:50',
         ]);
 
-        // Try to authenticate using Sanctum if token is provided
-        // This allows the route to work for both guests and authenticated users
-        $userId = null;
-        if ($request->bearerToken()) {
+        // Prefer session auth (admin panel), then Sanctum bearer (API apps)
+        $userId = Auth::id();
+        if (! $userId && $request->bearerToken()) {
             $user = Auth::guard('sanctum')->user();
             $userId = $user?->id;
         }

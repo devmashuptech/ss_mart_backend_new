@@ -48,6 +48,9 @@ export default function Index({ settings, googleMapsApiKey }: Props) {
         currency_symbol: settings.currency_symbol || '',
         tax_percentage: settings.tax_percentage || '',
         min_order_amount: settings.min_order_amount || '',
+        max_order_amount: settings.max_order_amount || '0',
+        min_qty_per_product: settings.min_qty_per_product || '1',
+        max_qty_per_product: settings.max_qty_per_product || '0',
         delivery_charge: settings.delivery_charge || '',
         free_delivery_above: settings.free_delivery_above || '',
         whatsapp_number: settings.whatsapp_number || '',
@@ -562,6 +565,51 @@ export default function Index({ settings, googleMapsApiKey }: Props) {
                                             onChange={(e) => setFormData({ ...formData, min_order_amount: e.target.value })}
                                             required
                                         />
+                                    </div>
+
+                                    <div className="space-y-2">
+                                        <Label htmlFor="max_order_amount">Maximum Order Amount</Label>
+                                        <Input
+                                            id="max_order_amount"
+                                            type="number"
+                                            step="0.01"
+                                            min="0"
+                                            value={formData.max_order_amount}
+                                            onChange={(e) => setFormData({ ...formData, max_order_amount: e.target.value })}
+                                        />
+                                        <p className="text-xs text-muted-foreground">
+                                            Set to <strong>0</strong> for no maximum order value limit.
+                                        </p>
+                                    </div>
+
+                                    <div className="space-y-2">
+                                        <Label htmlFor="min_qty_per_product">Default Min Qty / Product</Label>
+                                        <Input
+                                            id="min_qty_per_product"
+                                            type="number"
+                                            step="1"
+                                            min="1"
+                                            value={formData.min_qty_per_product}
+                                            onChange={(e) => setFormData({ ...formData, min_qty_per_product: e.target.value })}
+                                        />
+                                        <p className="text-xs text-muted-foreground">
+                                            Used when a product has no product-specific min quantity.
+                                        </p>
+                                    </div>
+
+                                    <div className="space-y-2">
+                                        <Label htmlFor="max_qty_per_product">Default Max Qty / Product</Label>
+                                        <Input
+                                            id="max_qty_per_product"
+                                            type="number"
+                                            step="1"
+                                            min="0"
+                                            value={formData.max_qty_per_product}
+                                            onChange={(e) => setFormData({ ...formData, max_qty_per_product: e.target.value })}
+                                        />
+                                        <p className="text-xs text-muted-foreground">
+                                            Set to <strong>0</strong> for no default max. Overridden by product-specific max when set.
+                                        </p>
                                     </div>
 
                                     <div className="space-y-2">

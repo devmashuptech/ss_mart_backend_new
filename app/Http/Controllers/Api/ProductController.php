@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Services\DealService;
+use App\Services\OrderLimitService;
 use App\Services\ProductViewTracker;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -266,6 +267,8 @@ class ProductController extends Controller
             'selling_price' => (float) $product->sprice,
             'discount' => (int) $product->discount,
             'stock' => (int) $product->stock,
+            'min_order_qty' => OrderLimitService::effectiveMinQty($product),
+            'max_order_qty' => OrderLimitService::effectiveMaxQty($product),
             'image' => url($product->pimg),
             'is_featured' => (bool) $product->featured,
             'is_weight_based' => (bool) $product->is_weight_based,

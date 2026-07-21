@@ -15,6 +15,7 @@ use App\Services\InventoryService;
 use App\Services\LedgerService;
 use App\Services\LoyaltyService;
 use App\Services\MSG91Service;
+use App\Services\OrderLimitService;
 use App\Services\ProductAvailabilityService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -308,7 +309,8 @@ class CheckoutController extends Controller
             'enable_cashfree' => (bool) Setting::get('enable_cashfree', false),
             'enable_ccavenue' => (bool) Setting::get('enable_ccavenue', false),
             'enable_wallet' => (bool) Setting::get('enable_wallet', false),
-            'min_order_amount' => floatval(Setting::get('min_order_amount', 100)),
+            'min_order_amount' => OrderLimitService::minOrderAmount(),
+            'max_order_amount' => OrderLimitService::maxOrderAmount(),
             'free_delivery_above' => floatval(Setting::get('free_delivery_above', 500)),
             'custom_delivery_charge_mode' => DeliveryService::isRiderDeliveryActive(),
             'per_km_fee' => DeliveryService::getPerKmFee(),
@@ -587,17 +589,27 @@ class CheckoutController extends Controller
                     ], 400);
                 }
 
+                $qtyError = OrderLimitService::validateLineQty((float) $item['quantity'], $item['product'], $item['product']->pname);
+                if ($qtyError) {
+                    DB::rollBack();
+
+                    return response()->json([
+                        'type' => 'error',
+                        'message' => $qtyError,
+                    ], 400);
+                }
+
                 $totalAmount += $item['itemTotal'];
             }
 
-            // Enforce minimum order amount
-            $minOrderAmount = floatval(Setting::get('min_order_amount', 100));
-            if ($minOrderAmount > 0 && $totalAmount < $minOrderAmount) {
+            // Enforce min/max order amount
+            $orderLimits = OrderLimitService::validateOrderTotal($totalAmount);
+            if (! $orderLimits['ok']) {
                 DB::rollBack();
 
                 return response()->json([
                     'type' => 'error',
-                    'message' => 'Minimum order amount is ₹'.number_format($minOrderAmount, 2).'. Please add more items to your cart.',
+                    'message' => $orderLimits['message'],
                 ], 400);
             }
 
@@ -877,7 +889,9 @@ class CheckoutController extends Controller
                     $orderNo,
                     $finalAmount,
                     $user->name,
-                    $validated['payment_method']
+                    $validated['payment_method'],
+                    (int) $this->storeId(),
+                    (int) $orderId
                 );
             } catch (\Exception $e) {
                 // Log but don't fail the order
@@ -1005,11 +1019,11 @@ class CheckoutController extends Controller
             }
 
             // Enforce minimum order amount
-            $minOrderAmount = floatval(Setting::get('min_order_amount', 100));
-            if ($minOrderAmount > 0 && $totalAmount < $minOrderAmount) {
+            $orderLimits = OrderLimitService::validateOrderTotal($totalAmount);
+            if (! $orderLimits['ok']) {
                 return response()->json([
                     'type' => 'error',
-                    'message' => 'Minimum order amount is ₹'.number_format($minOrderAmount, 2).'. Please add more items to your cart.',
+                    'message' => $orderLimits['message'],
                 ], 400);
             }
 
@@ -1487,7 +1501,9 @@ class CheckoutController extends Controller
                     $orderNo,
                     $finalAmount,
                     $user->name,
-                    'RAZORPAY'
+                    'RAZORPAY',
+                    (int) $this->storeId(),
+                    (int) $orderId
                 );
             } catch (\Exception $e) {
                 // Log but don't fail the order
@@ -1593,9 +1609,9 @@ class CheckoutController extends Controller
                 $totalAmount += $item['itemTotal'];
             }
 
-            $minOrderAmount = floatval(Setting::get('min_order_amount', 100));
-            if ($minOrderAmount > 0 && $totalAmount < $minOrderAmount) {
-                return response()->json(['type' => 'error', 'message' => 'Minimum order amount is ₹'.number_format($minOrderAmount, 2).'.'], 400);
+            $orderLimits = OrderLimitService::validateOrderTotal($totalAmount);
+            if (! $orderLimits['ok']) {
+                return response()->json(['type' => 'error', 'message' => $orderLimits['message']], 400);
             }
 
             $deliveryResolved = $this->resolveOrderDeliveryCharge($address, $totalAmount, $cartWeightGrams);
@@ -1961,7 +1977,7 @@ class CheckoutController extends Controller
             try {
                 $this->firebase->sendOrderNotification(Auth::id(), $orderNo, 'NEW', $finalAmount);
                 $this->firebase->sendPaymentNotification(Auth::id(), $orderNo, $finalAmount, 'PAID');
-                $this->firebase->sendNewOrderToAdmins($orderNo, $finalAmount, $user->name, 'CASHFREE');
+                $this->firebase->sendNewOrderToAdmins($orderNo, $finalAmount, $user->name, 'CASHFREE', (int) $this->storeId(), (int) $orderId);
             } catch (\Exception $e) {
                 Log::warning('Cashfree: Firebase notification failed', ['order_no' => $orderNo, 'error' => $e->getMessage()]);
             }
@@ -2060,9 +2076,9 @@ class CheckoutController extends Controller
                 $totalAmount += $item['itemTotal'];
             }
 
-            $minOrderAmount = floatval(Setting::get('min_order_amount', 100));
-            if ($minOrderAmount > 0 && $totalAmount < $minOrderAmount) {
-                return response()->json(['type' => 'error', 'message' => 'Minimum order amount is ₹'.number_format($minOrderAmount, 2).'.'], 400);
+            $orderLimits = OrderLimitService::validateOrderTotal($totalAmount);
+            if (! $orderLimits['ok']) {
+                return response()->json(['type' => 'error', 'message' => $orderLimits['message']], 400);
             }
 
             $deliveryResolved = $this->resolveOrderDeliveryCharge($address, $totalAmount, $cartWeightGrams);
@@ -2420,7 +2436,7 @@ class CheckoutController extends Controller
             try {
                 $this->firebase->sendOrderNotification(Auth::id(), $orderNo, 'NEW', $finalAmount);
                 $this->firebase->sendPaymentNotification(Auth::id(), $orderNo, $finalAmount, 'PAID');
-                $this->firebase->sendNewOrderToAdmins($orderNo, $finalAmount, $user->name, 'CCAVENUE');
+                $this->firebase->sendNewOrderToAdmins($orderNo, $finalAmount, $user->name, 'CCAVENUE', (int) $this->storeId(), (int) $orderId);
             } catch (\Exception $e) {
                 Log::warning('CC Avenue: Firebase notification failed', ['order_no' => $orderNo, 'error' => $e->getMessage()]);
             }

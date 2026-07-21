@@ -136,6 +136,7 @@ interface CheckoutProps {
     enable_ccavenue: boolean;
     enable_wallet: boolean;
     min_order_amount: number;
+    max_order_amount: number;
     free_delivery_above: number;
     custom_delivery_charge_mode: boolean;
     per_km_fee?: number;
@@ -174,6 +175,7 @@ export default function Checkout({
     enable_ccavenue = false,
     enable_wallet = false,
     min_order_amount = 0,
+    max_order_amount = 0,
     free_delivery_above = 0,
     custom_delivery_charge_mode = false,
     per_km_fee = 0,
@@ -300,6 +302,7 @@ export default function Checkout({
     const discountedSubtotal = Math.max(0, totalAmount - totalDiscount);
     const finalTotal = deliveryPreview?.final_amount ?? (discountedSubtotal + deliveryCharge + (showDeliveryTip ? deliveryTip : 0));
     const isBelowMinOrder = min_order_amount > 0 && totalAmount < min_order_amount;
+    const isAboveMaxOrder = max_order_amount > 0 && totalAmount > max_order_amount;
     const freeDeliveryGap = !custom_delivery_charge_mode && free_delivery_above > 0 && !isFreeDelivery
         ? Math.max(0, free_delivery_above - totalAmount)
         : 0;
@@ -1763,6 +1766,11 @@ export default function Checkout({
                                                         Minimum order is ₹{min_order_amount.toFixed(2)}. Add ₹{(min_order_amount - totalAmount).toFixed(2)} more to place order.
                                                     </div>
                                                 )}
+                                                {isAboveMaxOrder && (
+                                                    <div className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-md px-3 py-2">
+                                                        Maximum order is ₹{max_order_amount.toFixed(2)}. Reduce by ₹{(totalAmount - max_order_amount).toFixed(2)}.
+                                                    </div>
+                                                )}
                                                 {defaultAddress?.restricted_products && defaultAddress.restricted_products.length > 0 && (
                                                     <div className="text-xs text-red-700 bg-red-50 border border-red-300 rounded-md px-3 py-2 space-y-1">
                                                         <p className="font-semibold">Some items cannot be delivered to your address:</p>
@@ -1778,7 +1786,7 @@ export default function Checkout({
 
                                             <Button
                                                 type="submit"
-                                                disabled={isSubmitting || !defaultAddress?.is_deliverable || isBelowMinOrder || (defaultAddress?.restricted_products?.length ?? 0) > 0}
+                                                disabled={isSubmitting || !defaultAddress?.is_deliverable || isBelowMinOrder || isAboveMaxOrder || (defaultAddress?.restricted_products?.length ?? 0) > 0}
                                                 className="w-full bg-primary hover:bg-primary/90 text-primary-foreground py-6 text-lg mt-6 disabled:bg-muted disabled:cursor-not-allowed"
                                             >
                                                 {isSubmitting ? (
@@ -1792,6 +1800,8 @@ export default function Checkout({
                                                     'Items Restricted for This Address'
                                                 ) : isBelowMinOrder ? (
                                                     `Min. Order ₹${min_order_amount.toFixed(2)}`
+                                                ) : isAboveMaxOrder ? (
+                                                    `Max. Order ₹${max_order_amount.toFixed(2)}`
                                                 ) : checkoutData.payment_method === 'RAZORPAY' || checkoutData.payment_method === 'CASHFREE' ? (
                                                     <>
                                                         <CreditCard className="mr-2 h-5 w-5" />

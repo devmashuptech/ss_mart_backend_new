@@ -69,6 +69,8 @@ interface Product {
     sprice: string;
     status: number;
     stock: string;
+    min_order_qty?: number | string | null;
+    max_order_qty?: number | string | null;
     pimg: string;
     discount: number;
     tax_percentage?: number;

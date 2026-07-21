@@ -46,9 +46,9 @@ class RiderAttendanceService
             ->exists();
     }
 
-    public function isOnApprovedLeave(int $riderId, ?Carbon $date = null): bool
+    public function isOnApprovedLeave(int $riderId, ?\DateTimeInterface $date = null): bool
     {
-        $date ??= now();
+        $date = $this->asCarbon($date ?? now());
 
         return RiderLeaveRequest::query()
             ->where('rider_id', $riderId)
@@ -91,22 +91,9 @@ class RiderAttendanceService
             return $existing;
         }
 
-        $closedToday = RiderAttendanceSession::query()
-            ->where('rider_id', $rider->id)
-            ->whereDate('attendance_date', now())
-            ->where('status', RiderAttendanceSession::STATUS_CLOSED)
-            ->orderBy('check_in_at')
-            ->first();
-
-        if ($closedToday) {
-            $closedToday->update([
-                'check_out_at' => null,
-                'status' => RiderAttendanceSession::STATUS_WORKING,
-            ]);
-
-            return $closedToday->fresh();
-        }
-
+        // Always start a fresh session after a checkout. Reopening a closed row
+        // (clearing check_out_at) made later checkouts collapse online time to 0
+        // and made check-in/check-out appear as the same timestamp.
         return RiderAttendanceSession::create([
             'rider_id' => $rider->id,
             'store_id' => $profile->store_id ?? $rider->store_id ?? 1,
@@ -134,6 +121,20 @@ class RiderAttendanceService
         $this->finalizeSession($session, now(), $latitude, $longitude);
 
         return $session->fresh(['breaks']);
+    }
+
+    /**
+     * Discard an open session created during a failed go-online attempt.
+     */
+    public function discardOpenCheckIn(User $rider): void
+    {
+        $session = $this->getOpenSession((int) $rider->id);
+        if (! $session) {
+            return;
+        }
+
+        $session->breaks()->delete();
+        $session->delete();
     }
 
     public function startBreak(User $rider, DeliveryProfile $profile): array
@@ -498,20 +499,23 @@ class RiderAttendanceService
         })->values()->all();
     }
 
-    public function closeStaleOpenSessions(?Carbon $asOf = null): int
+    public function closeStaleOpenSessions(?\DateTimeInterface $asOf = null): int
     {
-        $asOf ??= now();
+        $asOf = $this->asCarbon($asOf ?? now());
 
         return $this->ensureOpenSessionsSplitThrough($asOf->copy()->startOfDay());
     }
 
     /**
      * Close open sessions at each midnight boundary and continue on the next calendar day
-     * when the rider is still online and forgot to go offline.
+     * when the rider is still online (or still on break) and forgot to go offline.
+     *
+     * Yesterday is closed at 23:59:59. If the rider should stay online, a new session
+     * is opened for the next day starting at 00:00:00.
      */
-    public function ensureOpenSessionsSplitThrough(?Carbon $through = null): int
+    public function ensureOpenSessionsSplitThrough(?\DateTimeInterface $through = null): int
     {
-        $through ??= now()->copy()->startOfDay();
+        $through = $this->asCarbon($through ?? now()->startOfDay());
         $closed = 0;
 
         $openSessions = RiderAttendanceSession::query()
@@ -524,7 +528,7 @@ class RiderAttendanceService
             ->get();
 
         foreach ($openSessions as $session) {
-            $day = $session->attendance_date->copy()->startOfDay();
+            $day = $this->asCarbon($session->attendance_date)->startOfDay();
 
             while ($day->lt($through)) {
                 $wasOnBreak = $session->status === RiderAttendanceSession::STATUS_ON_BREAK;
@@ -534,16 +538,56 @@ class RiderAttendanceService
                 $closed++;
 
                 $nextDay = $day->copy()->addDay();
-                if ($nextDay->gte($through)) {
+                if (! $this->shouldContinueSessionOvernight($session, $nextDay, $wasOnBreak)) {
                     break;
                 }
 
-                $session = $this->createContinuationSession($session, $nextDay, $wasOnBreak);
+                $existing = RiderAttendanceSession::query()
+                    ->where('rider_id', $session->rider_id)
+                    ->whereDate('attendance_date', $nextDay)
+                    ->whereNull('check_out_at')
+                    ->whereIn('status', [
+                        RiderAttendanceSession::STATUS_WORKING,
+                        RiderAttendanceSession::STATUS_ON_BREAK,
+                    ])
+                    ->latest('id')
+                    ->first();
+
+                $session = $existing ?? $this->createContinuationSession($session, $nextDay, $wasOnBreak);
                 $day = $nextDay;
+
+                // Today's open continuation stays open; do not close it in this pass.
+                if ($day->gte($through)) {
+                    break;
+                }
             }
         }
 
         return $closed;
+    }
+
+    /**
+     * Continue across midnight only when the rider is still available online,
+     * or still on an open break. Approved leave for the next day stops continuity.
+     */
+    private function shouldContinueSessionOvernight(
+        RiderAttendanceSession $closedSession,
+        \DateTimeInterface $nextDay,
+        bool $wasOnBreak,
+    ): bool {
+        if ($this->isOnApprovedLeave((int) $closedSession->rider_id, $nextDay)) {
+            return false;
+        }
+
+        if ($wasOnBreak) {
+            return true;
+        }
+
+        $profile = DeliveryProfile::query()
+            ->where('user_id', $closedSession->rider_id)
+            ->first();
+
+        return $profile !== null && (bool) $profile->is_online;
     }
 
     private function todayStats(int $riderId, ?RiderAttendanceSession $openSession): array
@@ -567,26 +611,15 @@ class RiderAttendanceService
             ];
         }
 
-        $ordered = $sessions->sortBy('check_in_at')->values();
-        $firstCheckIn = $ordered->first()->check_in_at;
-        $openSession = $ordered->first(fn (RiderAttendanceSession $session) => $session->isOpen());
-        $periodEnd = $openSession
-            ? $this->periodEndForOpenSession($openSession)
-            : $ordered->max(fn (RiderAttendanceSession $session) => $session->check_out_at);
-
-        $onlineGross = $firstCheckIn && $periodEnd
-            ? $this->secondsBetween($firstCheckIn, $periodEnd)
-            : 0;
-
+        // Sum each online segment. Do not span first check-in → last check-out
+        // (that incorrectly counts time the rider was offline between sessions).
+        $onlineGross = 0;
         $breakSeconds = 0;
-        foreach ($ordered as $session) {
-            foreach ($session->breaks as $break) {
-                if ($break->ended_at) {
-                    $breakSeconds += $this->breakDurationSeconds($break);
-                } elseif ($session->isOpen() && $session->status === RiderAttendanceSession::STATUS_ON_BREAK) {
-                    $breakSeconds += $this->secondsBetween($break->started_at, now());
-                }
-            }
+
+        foreach ($sessions as $session) {
+            $sessionTotals = $this->resolvedSessionDisplayTotals($session);
+            $onlineGross += $sessionTotals['work_seconds'];
+            $breakSeconds += $sessionTotals['break_seconds'];
         }
 
         return [
@@ -608,6 +641,11 @@ class RiderAttendanceService
             );
         } elseif ($session->check_out_at) {
             $onlineGross = $this->secondsBetween($session->check_in_at, $session->check_out_at);
+            // Prefer stored duration when timestamps were corrupted (e.g. MySQL
+            // ON UPDATE CURRENT_TIMESTAMP rewrote check_in_at on checkout).
+            if ($onlineGross === 0 && (int) $session->work_seconds > 0) {
+                $onlineGross = (int) $session->work_seconds;
+            }
         } else {
             $onlineGross = max(0, (int) $session->work_seconds + (int) $session->break_seconds);
         }
@@ -679,8 +717,14 @@ class RiderAttendanceService
         ];
     }
 
-    private function approvedLeaveDatesForMonth(int $riderId, Carbon $start, Carbon $end): array
-    {
+    private function approvedLeaveDatesForMonth(
+        int $riderId,
+        \DateTimeInterface $start,
+        \DateTimeInterface $end,
+    ): array {
+        $start = $this->asCarbon($start);
+        $end = $this->asCarbon($end);
+
         $requests = RiderLeaveRequest::query()
             ->where('rider_id', $riderId)
             ->where('status', RiderLeaveRequest::STATUS_APPROVED)
@@ -690,8 +734,8 @@ class RiderAttendanceService
 
         $dates = [];
         foreach ($requests as $request) {
-            $cursor = $request->start_date->copy()->max($start);
-            $requestEnd = $request->end_date->copy()->min($end);
+            $cursor = $this->asCarbon($request->start_date)->max($start);
+            $requestEnd = $this->asCarbon($request->end_date)->min($end);
             while ($cursor->lte($requestEnd)) {
                 $dates[] = $cursor->toDateString();
                 $cursor->addDay();
@@ -737,7 +781,11 @@ class RiderAttendanceService
     {
         $ended = $this->asCarbon($endedAt);
         $duration = $this->secondsBetween($break->started_at, $ended);
+        $originalStartedAt = $break->getRawOriginal('started_at') ?? $break->started_at;
         $break->update([
+            // Re-assert started_at so MySQL ON UPDATE CURRENT_TIMESTAMP cannot
+            // overwrite it when ending the break.
+            'started_at' => $originalStartedAt,
             'ended_at' => $ended,
             'duration_seconds' => $duration,
         ]);
@@ -745,20 +793,20 @@ class RiderAttendanceService
 
     private function periodEndForOpenSession(
         RiderAttendanceSession $session,
-        ?Carbon $asOf = null,
+        ?\DateTimeInterface $asOf = null,
     ): Carbon {
-        $asOf ??= now();
-        $now = $this->asCarbon($asOf);
-        $dayEnd = $session->attendance_date->copy()->endOfDay();
+        $now = $this->asCarbon($asOf ?? now());
+        $dayEnd = $this->asCarbon($session->attendance_date)->endOfDay();
 
         return $now->lte($dayEnd) ? $now : $dayEnd;
     }
 
     private function createContinuationSession(
         RiderAttendanceSession $previous,
-        Carbon $day,
+        \DateTimeInterface $day,
         bool $resumeOnBreak,
     ): RiderAttendanceSession {
+        $day = $this->asCarbon($day);
         $checkIn = $day->copy()->startOfDay();
 
         $session = RiderAttendanceSession::create([
@@ -792,6 +840,11 @@ class RiderAttendanceService
         $checkout = $this->asCarbon($checkoutAt);
         $session->loadMissing('breaks');
 
+        // Never allow checkout before check-in (timezone / clock skew).
+        if ($session->check_in_at && $checkout->lt($this->asCarbon($session->check_in_at))) {
+            $checkout = $this->asCarbon($session->check_in_at);
+        }
+
         if ($session->status === RiderAttendanceSession::STATUS_ON_BREAK) {
             $openBreak = $session->openBreak;
             if ($openBreak) {
@@ -808,8 +861,12 @@ class RiderAttendanceService
         }
 
         $onlineGross = $this->secondsBetween($session->check_in_at, $checkout);
+        $originalCheckIn = $session->getRawOriginal('check_in_at') ?? $session->check_in_at;
 
         $session->update([
+            // Re-assert check_in_at so MySQL ON UPDATE CURRENT_TIMESTAMP cannot
+            // overwrite it when closing the session.
+            'check_in_at' => $originalCheckIn,
             'work_seconds' => $onlineGross,
             'break_seconds' => $breakSeconds,
             'check_out_at' => $checkout,

@@ -78,6 +78,23 @@ class AvailabilityController extends Controller
 
                 $this->attendance->checkIn($user, $profile, $latitude, $longitude);
                 $data = $this->availability->setOnline($profile, true);
+
+                // If the gate rejects going online after check-in, discard that
+                // session so attendance doesn't show 0m with identical in/out times.
+                if (! ($data['is_online'] ?? false)) {
+                    $this->attendance->discardOpenCheckIn($user);
+                    $data = $this->attendance->mergeIntoAvailabilityPayload(
+                        $user,
+                        $profile->fresh(),
+                        $this->availability->getAvailabilityPayload($profile->fresh()),
+                    );
+
+                    return response()->json([
+                        'success' => false,
+                        'message' => $this->blockMessage($data['block_reason'] ?? null),
+                        'data' => $data,
+                    ], 422);
+                }
             } else {
                 $this->attendance->checkOut($user, $profile, $latitude, $longitude);
                 $data = $this->availability->setOnline($profile, false);
@@ -97,14 +114,6 @@ class AvailabilityController extends Controller
         }
 
         $data = $this->attendance->mergeIntoAvailabilityPayload($user, $profile->fresh(), $data);
-
-        if ($request->boolean('is_online') && ! $data['can_go_online']) {
-            return response()->json([
-                'success' => false,
-                'message' => $this->blockMessage($data['block_reason']),
-                'data' => $data,
-            ], 422);
-        }
 
         if ($request->boolean('is_online') && $latitude !== null && $longitude !== null) {
             app(DeliveryAutoAssignService::class)->updateRiderLocation(

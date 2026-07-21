@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Services\OrderLimitService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -195,7 +196,7 @@ class CartController extends Controller
         // Batch-fetch products
         $products = DB::table('product')
             ->whereIn('id', $productIds)
-            ->get(['id', 'pname', 'status', 'stock'])
+            ->get(['id', 'pname', 'status', 'stock', 'min_order_qty', 'max_order_qty'])
             ->keyBy('id');
 
         // Batch-fetch variants
@@ -222,6 +223,8 @@ class CartController extends Controller
                 'available' => false,
                 'issue' => null,
                 'available_stock' => 0,
+                'min_order_qty' => OrderLimitService::effectiveMinQty(null),
+                'max_order_qty' => OrderLimitService::effectiveMaxQty(null),
                 'product_name' => null,
             ];
 
@@ -236,6 +239,8 @@ class CartController extends Controller
 
             $product = $products[$productId];
             $entry['product_name'] = $product->pname;
+            $entry['min_order_qty'] = OrderLimitService::effectiveMinQty($product);
+            $entry['max_order_qty'] = OrderLimitService::effectiveMaxQty($product);
 
             // 2. Check product is active
             if ((int) $product->status !== 1) {
@@ -286,14 +291,6 @@ class CartController extends Controller
 
                     continue;
                 }
-
-                if ($quantity > $availableStock) {
-                    $entry['issue'] = 'insufficient_stock';
-                    $allAvailable = false;
-                    $results[] = $entry;
-
-                    continue;
-                }
             } else {
                 // No variant — use product-level stock
                 $availableStock = (float) $product->stock;
@@ -306,14 +303,37 @@ class CartController extends Controller
 
                     continue;
                 }
+            }
 
-                if ($quantity > $availableStock) {
-                    $entry['issue'] = 'insufficient_stock';
-                    $allAvailable = false;
-                    $results[] = $entry;
+            $min = OrderLimitService::effectiveMinQty($product);
+            $max = OrderLimitService::effectiveMaxQty($product);
+            $entry['min_order_qty'] = $min;
+            $entry['max_order_qty'] = $max;
 
-                    continue;
-                }
+            // Min qty cannot be fulfilled because stock is lower
+            if ($min > $availableStock) {
+                $entry['issue'] = 'min_qty_exceeds_stock';
+                $allAvailable = false;
+                $results[] = $entry;
+
+                continue;
+            }
+
+            if ($quantity > $availableStock) {
+                $entry['issue'] = 'insufficient_stock';
+                $allAvailable = false;
+                $results[] = $entry;
+
+                continue;
+            }
+
+            $qtyError = OrderLimitService::validateLineQty($quantity, $product, $product->pname);
+            if ($qtyError) {
+                $entry['issue'] = $quantity < $min ? 'below_min_qty' : 'above_max_qty';
+                $allAvailable = false;
+                $results[] = $entry;
+
+                continue;
             }
 
             $entry['available'] = true;

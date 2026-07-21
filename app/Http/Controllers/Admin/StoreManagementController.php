@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use Database\Seeders\BillTemplateSeeder;
 use Database\Seeders\WebSettingSeeder;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
@@ -15,7 +16,7 @@ class StoreManagementController extends Controller
 {
     private function requireSuperAdmin(): void
     {
-        $user = auth()->user();
+        $user = Auth::user();
         if (!$user || !$user->is_super_admin) {
             abort(403, 'Super Admin access required.');
         }
@@ -142,6 +143,9 @@ class StoreManagementController extends Controller
                 ['key' => 'currency_symbol',       'value' => '₹'],
                 ['key' => 'tax_percentage',        'value' => '5'],
                 ['key' => 'min_order_amount',      'value' => (string) ($validated['min_order_amount'] ?? 100)],
+                ['key' => 'max_order_amount',      'value' => '0'],
+                ['key' => 'min_qty_per_product',   'value' => '1'],
+                ['key' => 'max_qty_per_product',   'value' => '0'],
                 ['key' => 'delivery_charge',       'value' => '50'],
                 ['key' => 'free_delivery_above',   'value' => '500'],
                 ['key' => 'whatsapp_number',       'value' => $validated['whatsapp_number'] ?? ''],
